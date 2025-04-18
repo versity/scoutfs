@@ -50,7 +50,7 @@ t_enable_qport()
 
 t_get_victim_term()
 {
-	echo "$(cat $(t_sysfs_path $victim)/quorum/status | egrep '^term' | awk '{print $2}')"
+	echo "$(cat $(t_sysfs_path $victim)/quorum/status | grep -E '^term' | awk '{print $2}')"
 }
 
 t_wait_for_term_advance()
