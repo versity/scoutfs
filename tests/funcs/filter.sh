@@ -4,7 +4,8 @@ t_filter_fs()
 {
 	sed -e 's@mnt/test\.[0-9]*@mnt/test@g' \
 	    -e 's@Device: [a-fA-F0-9]*h/[0-9]*d@Device: 0h/0d@g' \
-	    -e 's@Device: [0-9]*,[0-9]*@Device: 0h/0d@g'
+	    -e 's@Device: [0-9]*,[0-9]*@Device: 0h/0d@g' \
+	    -e "s@mv: cannot move '.*' to '\(.*\)': Directory not empty@mv: cannot overwrite '\1': Directory not empty@g"
 }
 
 #
