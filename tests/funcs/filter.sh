@@ -240,6 +240,11 @@ t_filter_dmesg()
 	# block-quorum-port expects the disconnected client to advance the term
 	re="$re|scoutfs .* warning: saw msg type 0 from .* while leader in term"
 
+	# xfstests probing our devices
+	re="$re|ISOFS"
+	re="$re|FAT-fs"
+	re="$re|XFS"
+
 	grep -v -E "($re)" | \
 		ignore_harmless_unwind_kasan_stack_oob | \
 		ignore_harmless_xfs_lockdep_warning
