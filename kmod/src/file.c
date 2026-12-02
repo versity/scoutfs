@@ -64,7 +64,7 @@ static inline bool should_fault_in_pages(struct iov_iter *i,
 
 	size = PAGE_SIZE;
 	offs = offset_in_page(iocb->ki_pos);
-	if (*prev_count != count || !*window_size) {
+	if (*prev_count != count) {
 		size_t nr_dirtied;
 
 		nr_dirtied = max(current->nr_dirtied_pause -
@@ -391,7 +391,6 @@ static ssize_t scoutfs_file_buffered_write(struct kiocb *iocb, struct iov_iter *
 	bool locked;
 	ssize_t ret;
 
-retry:
 	locked = false;
 
 	/*
@@ -400,6 +399,7 @@ retry:
 	 * disable page faults while doing the iomap iterations.
 	 */
 	if (should_fault_in_pages(from, iocb, &prev_count, &window_size)) {
+retry:
 		window_size -= fault_in_iov_iter_readable(from, window_size);
 		if (window_size == 0) {
 			ret = -EFAULT;
