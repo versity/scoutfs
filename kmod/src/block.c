@@ -1164,11 +1164,16 @@ static void block_shrink_all(struct super_block *sb)
 	DECLARE_ISOLATE_ARGS(sb, ia);
 	long count;
 
+	/*
+	 * For blocks that have BLOCK_BIT_ACCESSED set, we need two passes
+	 * to dispose of them: the first will LRU_ROTATE the block to the end
+	 * of the list; the second will remove the block.
+	 */
 	count = DIV_ROUND_UP(list_lru_count(&binf->lru), 128) * 2;
 	do {
 		kc_list_lru_walk(&binf->lru, isolate_lru_block, &ia, 128);
 		shrink_dispose_blocks(sb, &ia.dispose);
-	} while (list_lru_count(&binf->lru) > 0 && --count > 0);
+	} while (list_lru_count(&binf->lru) > 0 && --count >= 0);
 
 	count = list_lru_count(&binf->lru);
 	if (count > 0) {
