@@ -2,6 +2,39 @@ Versity ScoutFS Release Notes
 =============================
 
 ---
+v1.36
+\
+*Dec 4, 2026*
+
+Avoid tasks getting livelocked trying to acquire a lock when
+invalidations are pending.
+
+Forbid the creation of directory entries in removed directories.  Due to
+cache inconsistency between mounts, it was possible to create an entry
+in a directory on one mount when the directory had been unlinked on
+another mount.  The newly created entry wouldn't be removed as the
+directory inode was destroyed, leaving a lingering unlinked inode that
+was inaccessible and would never be removed.
+
+Prevent pathological item cache patterns that could result in excessive
+CPU use when reading a large file that was written by a remote mount.
+
+Fix an accidental reduction in throughbout of buffered writes under
+heavy load.
+
+Fix a rare memory leak on unmount that required an exact number of
+existing cached blocks.
+
+Fix lock mode negotiation during replay that could lead to the client
+and server disagreeing on the mode of a held lock.  This would trigger
+assertions and was seen in testing.
+
+Fix a race during connection shutdown that could lead to sending two
+greetings during reconnection which is then treated as a protocol error
+and breaks the connection.  This would manifest as clients hanging and
+was seen in testing.
+
+---
 v1.35
 \
 *Oct 14, 2026*
