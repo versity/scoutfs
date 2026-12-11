@@ -117,6 +117,7 @@ static noinline struct block_private *block_alloc(struct super_block *sb, u64 bl
 {
 	struct block_private *bp;
 	unsigned int nofs_flags;
+	gfp_t gfp;
 
 	/*
 	 * If we had multiple blocks per page we'd need to be a little
@@ -129,8 +130,20 @@ static noinline struct block_private *block_alloc(struct super_block *sb, u64 bl
 	if (!bp)
 		goto out;
 
-	bp->page = alloc_pages(GFP_NOFS | __GFP_NOWARN,
-			       SCOUTFS_BLOCK_LG_PAGE_ORDER);
+	/*
+	 * Direct reclaim would be fine but the flag is also used to
+	 * allow compaction.  It can spend significant time finding that
+	 * it can't satisfy the high order metadata block allocs before
+	 * returning failure.  We're falling back to vmalloc anyway so
+	 * we have it fail fast.
+	 */
+	gfp = GFP_NOFS | __GFP_NOWARN;
+	if (SCOUTFS_BLOCK_LG_PAGE_ORDER > 1) {
+		gfp &= ~__GFP_DIRECT_RECLAIM;
+		gfp |= __GFP_NORETRY;
+	}
+
+	bp->page = alloc_pages(gfp, SCOUTFS_BLOCK_LG_PAGE_ORDER);
 	if (bp->page) {
 		scoutfs_inc_counter(sb, block_cache_alloc_page_order);
 		set_bit(BLOCK_BIT_PAGE_ALLOC, &bp->bits);
