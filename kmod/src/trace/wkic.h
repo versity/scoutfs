@@ -76,6 +76,11 @@ DEFINE_EVENT(scoutfs_wkic_wpage_class, scoutfs_wkic_wpage_dropping,
 		 struct scoutfs_key *start, struct scoutfs_key *end),
 	TP_ARGS(sb, ptr, which, n0l, n1l, start, end)
 );
+DEFINE_EVENT(scoutfs_wkic_wpage_class, scoutfs_wkic_wpage_expired_overlap,
+	TP_PROTO(struct super_block *sb, void *ptr, int which, bool n0l, bool n1l,
+		 struct scoutfs_key *start, struct scoutfs_key *end),
+	TP_ARGS(sb, ptr, which, n0l, n1l, start, end)
+);
 DEFINE_EVENT(scoutfs_wkic_wpage_class, scoutfs_wkic_wpage_replaying,
 	TP_PROTO(struct super_block *sb, void *ptr, int which, bool n0l, bool n1l,
 		 struct scoutfs_key *start, struct scoutfs_key *end),
