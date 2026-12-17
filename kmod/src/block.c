@@ -1305,6 +1305,11 @@ int scoutfs_block_setup(struct super_block *sb)
 	init_waitqueue_head(&binf->waitq);
 	KC_INIT_SHRINKER_FUNCS(&binf->shrinker, block_count_objects,
 			       block_scan_objects);
+	/*
+	 * Each node's blocks are on that node's lru, so the shrinker needs
+	 * to be called for every node, not just node 0.
+	 */
+	binf->shrinker.flags = SHRINKER_NUMA_AWARE;
 	KC_REGISTER_SHRINKER(&binf->shrinker, "scoutfs-block:" SCSBF, SCSB_ARGS(sb));
 	INIT_WORK(&binf->free_work, block_free_work);
 	init_llist_head(&binf->free_llist);
