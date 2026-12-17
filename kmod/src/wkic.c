@@ -303,6 +303,20 @@ static void erase_wpage(struct super_block *sb, struct rb_root *root, unsigned i
 }
 
 /*
+ * Remove a wpage from the first modifying tree.  Add it to the log list
+ * so that it will be removed from the second tree as they sync back up.
+ * Dec the shrink count while the removal is in progress so shrink
+ * doesn't do too much work.
+ */
+static void erase_and_log(struct super_block *sb, struct wkic_info *winf, struct rb_root *root,
+			  unsigned int which, struct wkic_page *wpage, struct list_head *log_list)
+{
+	erase_wpage(sb, root, which, wpage);
+	list_move_tail(&wpage->head, log_list);
+	atomic64_dec(&winf->shrink_count);
+}
+
+/*
  * Try to insert a page into a tree.  We can't insert pages into the
  * tree that overlap and once pages are inserted they can't be changed.
  * If an existing page intersects with our insertion then we have to
@@ -330,8 +344,8 @@ static bool try_insert_wpage(struct super_block *sb, struct wkic_info *winf, str
 
 		if (wpage_expired(olap, now) || ins->read_seq > olap->read_seq) {
 			/* erase overlap if it's expired or older than insertion */
-			erase_wpage(sb, root, which, olap);
-			list_move_tail(&olap->head, log_list);
+			trace_wpage(sb, expired_overlap, which, olap);
+			erase_and_log(sb, winf, root, which, olap, log_list);
 
 		} else  {
 			is_os = scoutfs_key_compare(&ins->start, &olap->start);
@@ -486,9 +500,7 @@ static bool update_trees(struct super_block *sb, struct wkic_info *winf,
 			break;
 
 		trace_wpage(sb, shrinking, which, wpage);
-		erase_wpage(sb, root, which, wpage);
-		list_move_tail(&wpage->head, &log_list);
-		atomic64_dec(&winf->shrink_count);
+		erase_and_log(sb, winf, root, which, wpage, &log_list);
 
 		if (shrink_nr > 0)
 			shrink_nr--;
@@ -503,9 +515,7 @@ static bool update_trees(struct super_block *sb, struct wkic_info *winf,
 	       if (scoutfs_key_compare_ranges(&wpage->start, &wpage->end, drop_start, drop_end))
 		       break;
 		trace_wpage(sb, dropping, which, wpage);
-		erase_wpage(sb, root, which, wpage);
-		list_move_tail(&wpage->head, &log_list);
-		atomic64_dec(&winf->shrink_count);
+		erase_and_log(sb, winf, root, which, wpage, &log_list);
 	}
 
 	/* try to insert new pages, rarely freed if expired or overlap with newer */
