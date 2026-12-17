@@ -247,6 +247,9 @@ t_filter_dmesg()
 	re="$re|FAT-fs"
 	re="$re|XFS"
 
+	# el10 has complaints about multiple nft_compat drivers
+	re="$re|Warning: Unmaintained driver is detected: nft_compat*"
+
 	grep -v -E "($re)" | \
 		ignore_harmless_unwind_kasan_stack_oob | \
 		ignore_harmless_xfs_lockdep_warning
