@@ -657,9 +657,14 @@ static int del_entry_items(struct super_block *sb, u64 dir_ino, u64 hash,
  * so we roll our own comparion between the two instead of pushing
  * complexity down the locking paths that acquire existing inodes in
  * order.
+ *
+ * The caller may or may not need to modify the parent dir inode as they
+ * process the newly allocated inode.  If they don't we can get a read
+ * lock on the dir.
  */
 static struct inode *lock_hold_create(struct inode *dir, struct dentry *dentry,
 				      umode_t mode, dev_t rdev,
+				      enum scoutfs_lock_mode dir_lock_mode,
 				      struct scoutfs_lock **dir_lock,
 				      struct scoutfs_lock **inode_lock,
 				      struct scoutfs_lock **orph_lock,
@@ -667,9 +672,15 @@ static struct inode *lock_hold_create(struct inode *dir, struct dentry *dentry,
 {
 	struct super_block *sb = dir->i_sb;
 	struct inode *inode = NULL;
+	bool modify_dir;
 	u64 ind_seq;
 	int ret = 0;
 	u64 ino;
+
+	if (WARN_ON_ONCE(dir_lock_mode != SCOUTFS_LOCK_READ &&
+		         dir_lock_mode != SCOUTFS_LOCK_WRITE))
+		return ERR_PTR(-EINVAL);
+	modify_dir = dir_lock_mode == SCOUTFS_LOCK_WRITE;
 
 	ret = scoutfs_alloc_ino(sb, S_ISDIR(mode), &ino);
 	if (ret)
@@ -678,11 +689,11 @@ static struct inode *lock_hold_create(struct inode *dir, struct dentry *dentry,
 	if (ino < scoutfs_ino(dir)) {
 		ret = scoutfs_lock_ino(sb, SCOUTFS_LOCK_WRITE, 0, ino,
 				       inode_lock) ?:
-		      scoutfs_lock_inode(sb, SCOUTFS_LOCK_WRITE,
+		      scoutfs_lock_inode(sb, dir_lock_mode,
 				         SCOUTFS_LKF_REFRESH_INODE, dir,
 					 dir_lock);
 	} else {
-		ret = scoutfs_lock_inode(sb, SCOUTFS_LOCK_WRITE,
+		ret = scoutfs_lock_inode(sb, dir_lock_mode,
 				         SCOUTFS_LKF_REFRESH_INODE, dir,
 					 dir_lock) ?:
 		      scoutfs_lock_ino(sb, SCOUTFS_LOCK_WRITE, 0, ino,
@@ -708,7 +719,7 @@ static struct inode *lock_hold_create(struct inode *dir, struct dentry *dentry,
 
 retry:
 	ret = scoutfs_inode_index_start(sb, &ind_seq) ?:
-	      scoutfs_inode_index_prepare(sb, ind_locks, dir, true) ?:
+	      (modify_dir ? scoutfs_inode_index_prepare(sb, ind_locks, dir, true) : 0) ?:
 	      scoutfs_inode_index_prepare_ino(sb, ind_locks, ino, mode) ?:
 	      scoutfs_inode_index_try_lock_hold(sb, ind_locks, ind_seq, true);
 	if (ret > 0)
@@ -723,7 +734,7 @@ retry:
 
 	scoutfs_inode_set_proj(inode, scoutfs_inode_get_proj(dir));
 
-	ret = scoutfs_dirty_inode_item(dir, *dir_lock);
+	ret = modify_dir ? scoutfs_dirty_inode_item(dir, *dir_lock) : 0;
 out:
 	if (ret)
 		scoutfs_release_trans(sb);
@@ -765,7 +776,7 @@ static int scoutfs_mknod(KC_VFS_NS_DEF
 		return -ENAMETOOLONG;
 
 	hash = dirent_name_hash(dentry->d_name.name, dentry->d_name.len);
-	inode = lock_hold_create(dir, dentry, mode, rdev,
+	inode = lock_hold_create(dir, dentry, mode, rdev, SCOUTFS_LOCK_WRITE,
 				 &dir_lock, &inode_lock, NULL, &ind_locks);
 	if (IS_ERR(inode))
 		return PTR_ERR(inode);
@@ -1234,7 +1245,7 @@ static int scoutfs_symlink(KC_VFS_NS_DEF
 	    name_len > PATH_MAX || name_len > SCOUTFS_SYMLINK_MAX_SIZE)
 		return -ENAMETOOLONG;
 
-	inode = lock_hold_create(dir, dentry, S_IFLNK|S_IRWXUGO, 0,
+	inode = lock_hold_create(dir, dentry, S_IFLNK|S_IRWXUGO, 0, SCOUTFS_LOCK_WRITE,
 				 &dir_lock, &inode_lock, NULL, &ind_locks);
 	if (IS_ERR(inode))
 		return PTR_ERR(inode);
@@ -1907,7 +1918,7 @@ static int scoutfs_tmpfile(KC_VFS_NS_DEF
 	if (dentry->d_name.len > SCOUTFS_NAME_LEN)
 		return -ENAMETOOLONG;
 
-	inode = lock_hold_create(dir, dentry, mode, 0,
+	inode = lock_hold_create(dir, dentry, mode, 0, SCOUTFS_LOCK_READ,
 				 &dir_lock, &inode_lock, &orph_lock, &ind_locks);
 	if (IS_ERR(inode))
 		return PTR_ERR(inode);
@@ -1930,7 +1941,6 @@ static int scoutfs_tmpfile(KC_VFS_NS_DEF
 	scoutfs_forest_inc_inode_count(sb);
 
 	scoutfs_update_inode_item(inode, inode_lock, &ind_locks);
-	scoutfs_update_inode_item(dir, dir_lock, &ind_locks);
 	scoutfs_inode_index_unlock(sb, &ind_locks);
 
 #ifndef KC_D_TMPFILE_DENTRY
@@ -1940,7 +1950,7 @@ static int scoutfs_tmpfile(KC_VFS_NS_DEF
 out:
 	scoutfs_release_trans(sb);
 	scoutfs_inode_index_unlock(sb, &ind_locks);
-	scoutfs_unlock(sb, dir_lock, SCOUTFS_LOCK_WRITE);
+	scoutfs_unlock(sb, dir_lock, SCOUTFS_LOCK_READ);
 	scoutfs_unlock(sb, inode_lock, SCOUTFS_LOCK_WRITE);
 	scoutfs_unlock(sb, orph_lock, SCOUTFS_LOCK_WRITE_ONLY);
 
