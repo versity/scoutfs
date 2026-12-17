@@ -46,6 +46,8 @@ struct block_info {
 	struct super_block *sb;
 	struct rhashtable ht;
 	struct list_lru lru;
+	bool lru_ready;
+	struct kmem_cache *bp_cache;
 	wait_queue_head_t waitq;
 	KC_DEFINE_SHRINKER(shrinker);
 	struct work_struct free_work;
@@ -115,6 +117,7 @@ static void print_block_stack(struct block_private *bp)
 
 static noinline struct block_private *block_alloc(struct super_block *sb, u64 blkno)
 {
+	DECLARE_BLOCK_INFO(sb, binf);
 	struct block_private *bp;
 	unsigned int nofs_flags;
 
@@ -125,11 +128,18 @@ static noinline struct block_private *block_alloc(struct super_block *sb, u64 bl
 	 */
 	BUILD_BUG_ON(PAGE_SIZE > SCOUTFS_BLOCK_LG_SIZE);
 
-	bp = kzalloc(sizeof(struct block_private), GFP_NOFS);
+	/*
+	 * kmem_cache_alloc_lru() creates this cgroup's list in the memcg
+	 * aware lru before the block is charged, so that the block can be
+	 * added to the lru and found by memcg reclaim.  Charge the block
+	 * and its page to the allocating task's cgroup.
+	 */
+	bp = kmem_cache_alloc_lru(binf->bp_cache, &binf->lru,
+				  GFP_NOFS | __GFP_ACCOUNT | __GFP_ZERO);
 	if (!bp)
 		goto out;
 
-	bp->page = alloc_pages(GFP_NOFS | __GFP_NOWARN,
+	bp->page = alloc_pages(GFP_NOFS | __GFP_NOWARN | __GFP_ACCOUNT,
 			       SCOUTFS_BLOCK_LG_PAGE_ORDER);
 	if (bp->page) {
 		scoutfs_inc_counter(sb, block_cache_alloc_page_order);
@@ -150,7 +160,7 @@ static noinline struct block_private *block_alloc(struct super_block *sb, u64 bl
 		lockdep_on();
 
 		if (!bp->virt) {
-			kfree(bp);
+			kmem_cache_free(binf->bp_cache, bp);
 			bp = NULL;
 			goto out;
 		}
@@ -195,7 +205,7 @@ static void block_free(struct super_block *sb, struct block_private *bp)
 
 	WARN_ON_ONCE(atomic_read(&bp->refcount));
 	WARN_ON_ONCE(atomic_read(&bp->io_count));
-	kfree(bp);
+	kmem_cache_free(SCOUTFS_SB(sb)->block_info->bp_cache, bp);
 }
 
 /*
@@ -1075,6 +1085,8 @@ static unsigned long block_count_objects(struct shrinker *shrink, struct shrink_
 	struct super_block *sb = binf->sb;
 
 	scoutfs_inc_counter(sb, block_cache_count_objects);
+	if (!smp_load_acquire(&binf->lru_ready))
+		return 0;
 	return list_lru_shrink_count(&binf->lru, sc);
 }
 
@@ -1134,6 +1146,8 @@ static unsigned long block_scan_objects(struct shrinker *shrink, struct shrink_c
 	unsigned long freed;
 
 	scoutfs_inc_counter(sb, block_cache_scan_objects);
+	if (!smp_load_acquire(&binf->lru_ready))
+		return 0;
 
 	freed = kc_list_lru_shrink_walk(&binf->lru, sc, isolate_lru_block, &ia);
 	shrink_dispose_blocks(sb, &ia.dispose);
@@ -1293,30 +1307,51 @@ int scoutfs_block_setup(struct super_block *sb)
 		goto out;
 	}
 
-	ret = list_lru_init(&binf->lru);
-	if (ret < 0)
+	binf->sb = sb;
+	init_waitqueue_head(&binf->waitq);
+	INIT_WORK(&binf->free_work, block_free_work);
+	init_llist_head(&binf->free_llist);
+
+	binf->bp_cache = kmem_cache_create("scoutfs-block-" SCSBF, sizeof(struct block_private),
+					   0, 0, NULL);
+	if (!binf->bp_cache) {
+		ret = -ENOMEM;
 		goto out;
+	}
 
 	ret = rhashtable_init(&binf->ht, &block_ht_params);
 	if (ret < 0)
-		goto out;
+		goto out_cache;
 
-	binf->sb = sb;
-	init_waitqueue_head(&binf->waitq);
+	/*
+	 * Blocks are on the lru of the node and cgroup they're charged to.
+	 * The shrinker is registered before the memcg lru is initialized, so
+	 * the callbacks check lru_ready.
+	 */
 	KC_INIT_SHRINKER_FUNCS(&binf->shrinker, block_count_objects,
 			       block_scan_objects);
+	binf->shrinker.flags = SHRINKER_NUMA_AWARE | SHRINKER_MEMCG_AWARE;
 	KC_REGISTER_SHRINKER(&binf->shrinker, "scoutfs-block:" SCSBF, SCSB_ARGS(sb));
-	INIT_WORK(&binf->free_work, block_free_work);
-	init_llist_head(&binf->free_llist);
+
+	ret = list_lru_init_memcg(&binf->lru, &binf->shrinker);
+	if (ret < 0) {
+		KC_UNREGISTER_SHRINKER(&binf->shrinker);
+		rhashtable_destroy(&binf->ht);
+		goto out_cache;
+	}
+	smp_store_release(&binf->lru_ready, true);
 
 	sbi->block_info = binf;
 
 	ret = 0;
+	goto out;
+
+out_cache:
+	kmem_cache_destroy(binf->bp_cache);
 out:
-	if (ret < 0 && binf) {
-		list_lru_destroy(&binf->lru);
+	if (ret < 0 && binf)
 		kfree(binf);
-	}
+
 
 	return ret;
 }
@@ -1332,6 +1367,7 @@ void scoutfs_block_destroy(struct super_block *sb)
 		flush_work(&binf->free_work);
 		rhashtable_destroy(&binf->ht);
 		list_lru_destroy(&binf->lru);
+		kmem_cache_destroy(binf->bp_cache);
 
 		kfree(binf);
 		sbi->block_info = NULL;
