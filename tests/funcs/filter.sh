@@ -3,7 +3,9 @@
 t_filter_fs()
 {
 	sed -e 's@mnt/test\.[0-9]*@mnt/test@g' \
-	    -e 's@Device: [a-fA-F0-9]*h/[0-9]*d@Device: 0h/0d@g'
+	    -e 's@Device: [a-fA-F0-9]*h/[0-9]*d@Device: 0h/0d@g' \
+	    -e 's@Device: [0-9]*,[0-9]*@Device: 0h/0d@g' \
+	    -e "s@mv: cannot move '.*' to '\(.*\)': Directory not empty@mv: cannot overwrite '\1': Directory not empty@g"
 }
 
 #
@@ -177,6 +179,7 @@ t_filter_dmesg()
 	re="$re|NFSD: .*"
 	re="$re|RPC: .*"
 	re="$re|FS-Cache: .*"
+	re="$re|netfs: .*"
 
 	# fencing tests force unmounts and trigger timeouts
 	re="$re|scoutfs .* forcing unmount"
@@ -239,7 +242,15 @@ t_filter_dmesg()
 	# block-quorum-port expects the disconnected client to advance the term
 	re="$re|scoutfs .* warning: saw msg type 0 from .* while leader in term"
 
-	egrep -v "($re)" | \
+	# xfstests probing our devices
+	re="$re|ISOFS"
+	re="$re|FAT-fs"
+	re="$re|XFS"
+
+	# el10 has complaints about multiple nft_compat drivers
+	re="$re|Warning: Unmaintained driver is detected: nft_compat*"
+
+	grep -v -E "($re)" | \
 		ignore_harmless_unwind_kasan_stack_oob | \
 		ignore_harmless_xfs_lockdep_warning
 }
