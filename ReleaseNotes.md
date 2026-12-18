@@ -2,6 +2,24 @@ Versity ScoutFS Release Notes
 =============================
 
 ---
+v1.37
+\
+*Dec 17, 2026*
+
+Reduce the cluster lock contention of the creation of inodes using
+O\_TMPFILE.  The scoutfs tmpfile method was acquiring a write mode
+cluster lock on the parent directory while only reading its metadata.
+Having it acquire a read mode can reduce cluster lock contention
+significantly when users of O\_TMPFILE creation have a directory
+hierarchy that naturally has them use the same parent directory across
+the cluster.
+
+Avoid failed page compaction attempts during allocation of the high
+order metadata block cache.  The failed high order allocations fall back
+to vmalloc so we can avoid a lot of expensive and pointless work trying
+to compact fragmented pages before failure and the fallback.
+
+---
 v1.36
 \
 *Dec 4, 2026*
