@@ -212,4 +212,22 @@ unsigned long kc_list_lru_shrink_walk(struct list_lru *lru, struct shrink_contro
 	from_timer(var, callback_timer, timer_fieldname)
 #endif
 
+/*
+ * Account pages held by our private caches as reclaimable kernel memory
+ * so that they're reported in KReclaimable and counted in MemAvailable.
+ * Callers pass the same page and a negated count when freeing.
+ */
+#ifdef KC_NR_KERNEL_MISC_RECLAIMABLE
+#include <linux/mm.h>
+#include <linux/vmstat.h>
+static inline void kc_mod_reclaimable_pages(struct page *page, long nr)
+{
+	mod_node_page_state(page_pgdat(page), NR_KERNEL_MISC_RECLAIMABLE, nr);
+}
+#else
+static inline void kc_mod_reclaimable_pages(struct page *page, long nr)
+{
+}
+#endif
+
 #endif

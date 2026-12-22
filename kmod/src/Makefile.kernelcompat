@@ -232,3 +232,13 @@ endif
 ifneq (,$(shell grep 'copy_page_to_iter_nofault' include/linux/uio.h))
 ccflags-y += -DKC_USE_IOMAP_FOR_IO
 endif
+
+#
+# mm: rename and change semantics of nr_indirectly_reclaimable_bytes
+#
+# NR_KERNEL_MISC_RECLAIMABLE lets kernel users account reclaimable
+# allocations so they're reported in KReclaimable and MemAvailable.
+#
+ifneq (,$(shell grep 'NR_KERNEL_MISC_RECLAIMABLE' include/linux/mmzone.h))
+ccflags-y += -DKC_NR_KERNEL_MISC_RECLAIMABLE
+endif

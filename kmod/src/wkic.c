@@ -207,6 +207,7 @@ static struct wkic_page *alloc_wpage(struct super_block *sb, struct scoutfs_key 
 
 	wpage = (void *)__get_free_page(GFP_NOFS);
 	if (wpage) {
+		kc_mod_reclaimable_pages(virt_to_page(wpage), 1);
 		RB_CLEAR_NODE(&wpage->nodes[0]);
 		RB_CLEAR_NODE(&wpage->nodes[1]);
 		wpage->start = *start;
@@ -233,6 +234,7 @@ static void free_wpage(struct super_block *sb, struct wkic_page *wpage)
 		BUG_ON(!RB_EMPTY_NODE(&wpage->nodes[1]));
 		BUG_ON(!list_empty(&wpage->head));
 
+		kc_mod_reclaimable_pages(virt_to_page(wpage), -1);
 		free_page((long)wpage);
 	}
 }
