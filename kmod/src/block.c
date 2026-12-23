@@ -113,6 +113,24 @@ static void print_block_stack(struct block_private *bp)
 	stack_trace_print(bp->stack, bp->stack_len, 1);
 }
 
+/*
+ * Cached blocks can be freed by the shrinker so we account their pages
+ * as reclaimable kernel memory.  vmalloc blocks are accounted page by
+ * page as their pages can come from different nodes.
+ */
+static void block_mod_reclaimable(struct block_private *bp, long sign)
+{
+	int i;
+
+	if (test_bit(BLOCK_BIT_PAGE_ALLOC, &bp->bits)) {
+		kc_mod_reclaimable_pages(bp->page, sign * SCOUTFS_BLOCK_LG_PAGES_PER);
+	} else if (test_bit(BLOCK_BIT_VIRT, &bp->bits)) {
+		for (i = 0; i < SCOUTFS_BLOCK_LG_PAGES_PER; i++)
+			kc_mod_reclaimable_pages(vmalloc_to_page(bp->virt + (i << PAGE_SHIFT)),
+						 sign);
+	}
+}
+
 static noinline struct block_private *block_alloc(struct super_block *sb, u64 blkno)
 {
 	struct block_private *bp;
@@ -173,6 +191,8 @@ static noinline struct block_private *block_alloc(struct super_block *sb, u64 bl
 		bp->bl.data = bp->virt;
 	}
 
+	block_mod_reclaimable(bp, 1);
+
 	bp->bl.blkno = blkno;
 	bp->sb = sb;
 	atomic_set(&bp->refcount, 1);
@@ -195,6 +215,8 @@ static void block_free(struct super_block *sb, struct block_private *bp)
 	scoutfs_inc_counter(sb, block_cache_free);
 
 	TRACE_BLOCK(free, bp);
+
+	block_mod_reclaimable(bp, -1);
 
 	if (test_bit(BLOCK_BIT_PAGE_ALLOC, &bp->bits))
 		__free_pages(bp->page, SCOUTFS_BLOCK_LG_PAGE_ORDER);

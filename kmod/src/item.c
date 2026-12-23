@@ -363,6 +363,7 @@ static struct cached_page *alloc_pg(struct super_block *sb, gfp_t gfp)
 	}
 
 	scoutfs_inc_counter(sb, item_page_alloc);
+	kc_mod_reclaimable_pages(page, 1);
 
 	RB_CLEAR_NODE(&pg->node);
 	rwlock_init(&pg->rwlock);
@@ -391,6 +392,7 @@ static void put_pg(struct super_block *sb, struct cached_page *pg)
 		BUG_ON(!list_empty(&pg->dirty_list));
 		BUG_ON(!list_empty(&pg->dirty_head));
 
+		kc_mod_reclaimable_pages(pg->page, -1);
 		__free_page(pg->page);
 		kfree(pg);
 	}
